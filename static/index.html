@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>🚀 WEB CAMP ADEN Detection</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: linear-gradient(135deg, #1d1f27, #3a3d46);
+      color: #fff;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: flex-start;
+      height: 100vh;
+      margin: 0;
+      padding: 10px;
+    }
+
+    h1 {
+      margin-bottom: 15px;
+      text-shadow: 0 2px 5px rgba(0,0,0,0.6);
+      font-size: 22px;
+      text-align: center;
+    }
+
+    .video-container {
+      position: relative;
+      border-radius: 12px;
+      overflow: hidden;
+      box-shadow: 0 8px 25px rgba(0,0,0,0.4);
+      width: 100%;
+      max-width: 640px;
+    }
+
+    video, canvas {
+      border-radius: 12px;
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    canvas {
+      position: absolute;
+      top: 0;
+      left: 0;
+      pointer-events: none;
+    }
+
+    #stats {
+      margin-top: 15px;
+      background: rgba(0,0,0,0.4);
+      padding: 12px 15px;
+      border-radius: 8px;
+      font-size: 14px;
+      width: 100%;
+      max-width: 640px;
+      text-align: left;
+      line-height: 1.5em;
+    }
+
+    .btn {
+      margin-top: 12px;
+      padding: 10px 20px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 14px;
+      font-weight: bold;
+      transition: 0.3s;
+    }
+
+    .btn-wa {
+      background: #25D366;
+      color: white;
+      box-shadow: 0 4px 10px rgba(0,0,0,0.4);
+    }
+
+    .btn-wa:hover {
+      background: #1da955;
+    }
+
+    footer {
+      margin-top: 12px;
+      font-size: 13px;
+      opacity: 0.7;
+    }
+  </style>
+</head>
+<body>
+  <h1>🚀 WEB CAMP ADEN Detection</h1>
+  
+  <div class="video-container">
+    <video id="video" autoplay playsinline muted></video>
+    <canvas id="canvas"></canvas>
+  </div>
+
+  <div id="stats">🔎 Waiting for detections...</div>
+
+  <button class="btn btn-wa" onclick="sendStatsToWhatsApp()">📩 Kirim ke WhatsApp</button>
+
+  <footer>
+    Powered by <strong>WEB CAMP ADEN Detection</strong>
+  </footer>
+
+  <script src="https://cdn.socket.io/4.6.1/socket.io.min.js"></script>
+  <script>
+    const socket = io();
+    const video = document.getElementById('video');
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d');
+    const stats = document.getElementById('stats');
+
+    let detectionCount = {}; // Simpan jumlah deteksi per label
+
+    // Minta izin kamera (pakai kamera belakang jika ada)
+    async function startCamera() {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { exact: "environment" } }
+        });
+        video.srcObject = stream;
+      } catch (e) {
+        // fallback kalau kamera belakang ga ada
+        const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+        video.srcObject = stream;
+      }
+    }
+    startCamera();
+
+    video.addEventListener("loadedmetadata", () => {
+      canvas.width = video.videoWidth;
+      canvas.height = video.videoHeight;
+    });
+
+    // Kirim frame ke server tiap 200ms
+    setInterval(() => {
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+      const dataURL = canvas.toDataURL('image/jpeg');
+      socket.emit('frame', { image: dataURL });
+    }, 200);
+
+    // Terima hasil deteksi dari server
+    socket.on('detections', data => {
+      const { boxes, width, height } = data;
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+      ctx.lineWidth = 2;
+      ctx.font = "14px Arial";
+
+      let currentDetections = {};
+
+      boxes.forEach(box => {
+        const scaleX = canvas.width / width;
+        const scaleY = canvas.height / height;
+
+        const x1 = box.x1 * scaleX;
+        const y1 = box.y1 * scaleY;
+        const x2 = box.x2 * scaleX;
+        const y2 = box.y2 * scaleY;
+
+        // Gambar kotak
+        ctx.strokeStyle = "lime";
+        ctx.shadowColor = "black";
+        ctx.shadowBlur = 4;
+        ctx.strokeRect(x1, y1, x2 - x1, y2 - y1);
+
+        // Label
+        const label = `${box.label} ${(box.conf*100).toFixed(1)}%`;
+        ctx.shadowBlur = 0;
+        ctx.fillStyle = "rgba(0,0,0,0.6)";
+        ctx.fillRect(x1, y1 - 18, ctx.measureText(label).width + 8, 18);
+        ctx.fillStyle = "lime";
+        ctx.fillText(label, x1 + 4, y1 - 5);
+
+        currentDetections[box.label] = (currentDetections[box.label] || 0) + 1;
+      });
+
+      // Update counter global
+      for (let label in currentDetections) {
+        detectionCount[label] = (detectionCount[label] || 0) + currentDetections[label];
+      }
+
+      // Tampilkan statistik
+      let output = "📊 Detection Stats:<br>";
+      for (let label in detectionCount) {
+        output += `• ${label}: ${detectionCount[label]} kali<br>`;
+      }
+      stats.innerHTML = output;
+    });
+
+    socket.on('error', err => {
+      console.error("Server error:", err);
+    });
+
+    // Fungsi kirim ke WhatsApp
+    function sendStatsToWhatsApp() {
+      let message = "📊 Detection Stats:\n";
+      for (let label in detectionCount) {
+        message += `• ${label}: ${detectionCount[label]} kali\n`;
+      }
+      const phone = "6285282734832"; // nomor WA tujuan
+      const url = `https://wa.me/${phone}?text=${encodeURIComponent(message)}`;
+      window.open(url, "_blank");
+    }
+  </script>
+</body>
+</html>
